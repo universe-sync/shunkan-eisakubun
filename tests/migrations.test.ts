@@ -176,7 +176,7 @@ test("旧 DB（版2）の1人用の記録が、003 の後も1字も変わらな�
   const metaBefore = JSON.parse(JSON.stringify(db.all("SELECT generation_id, attempt_count, created_at FROM instant_meta")));
   const progressBefore = JSON.parse(JSON.stringify(db.all("SELECT question_id, consecutive_passes, cleared_at FROM instant_progress ORDER BY question_id")));
   const settingsBefore = JSON.parse(JSON.stringify(db.all("SELECT question_seconds, question_count, updated_at FROM instant_settings")));
-  assert.deepEqual(runMigrations(db, MIGRATIONS, NOW + 1), [3]);
+  assert.deepEqual(runMigrations(db, MIGRATIONS.slice(0, 3), NOW + 1), [3]);
   assert.deepEqual(JSON.parse(JSON.stringify(readOld())), before);
   assert.deepEqual(JSON.parse(JSON.stringify(db.all("SELECT generation_id, attempt_count, created_at FROM instant_meta"))), metaBefore);
   assert.deepEqual(JSON.parse(JSON.stringify(db.all("SELECT question_id, consecutive_passes, cleared_at FROM instant_progress ORDER BY question_id"))), progressBefore);
@@ -212,5 +212,28 @@ test("旧 DB（版2）の1人用の記録が、003 の後も1字も変わらな�
   const status = await (await api.request("/api/instant/status")).json() as { generationId: string; attempts: number };
   assert.equal(status.generationId, "gen-old");
   assert.equal(status.attempts, 6);
+  db.close();
+});
+
+test("004：q001〜q300 の進み具合の行だけ消え、q301 の行・回答・meta は残る（人ごとに効く）", () => {
+  const db = memoryDb();
+  runMigrations(db, MIGRATIONS.slice(0, 3), NOW);
+  const progress = "INSERT INTO instant_progress (user_key, question_id, consecutive_passes, cleared_at) VALUES (?, ?, ?, ?)";
+  for (const key of ["", "alice"]) {
+    for (const id of ["q001", "q150", "q300"]) db.run(progress, key, id, 3, "2026-10-01T00:00:00.000Z");
+    db.run(progress, key, "q301", 2, null);
+    db.run(progress, key, "q500", 3, "2026-10-02T00:00:00.000Z");
+  }
+  db.run("INSERT INTO instant_meta (user_key, generation_id, attempt_count, created_at, score_total) VALUES ('', 'g', 7, '2026-10-01T00:00:00.000Z', 600)");
+  db.run("INSERT INTO instant_attempts (id, session_id, question_id, created_at, recognition_status, transcript, meaning_score, grammar_score, score, passed, reason_ja, grammar_feedback_ja, consecutive_passes, user_key) VALUES ('a1', 's', 'q001', '2026-10-01T00:00:00.000Z', 'clear', 'x', 70, 10, 80, 1, 'r', 'g', 3, '')");
+  const metaBefore = JSON.stringify(db.all("SELECT * FROM instant_meta"));
+  assert.deepEqual(runMigrations(db, MIGRATIONS, NOW + 1), [4]);
+  for (const key of ["", "alice"]) {
+    assert.deepEqual(db.all("SELECT question_id FROM instant_progress WHERE user_key = ? ORDER BY question_id", key).map((r) => r.question_id), ["q301", "q500"], key);
+  }
+  assert.equal(db.all("SELECT consecutive_passes FROM instant_progress WHERE user_key = '' AND question_id = 'q500'")[0]?.consecutive_passes, 3);
+  assert.equal(JSON.stringify(db.all("SELECT * FROM instant_meta")), metaBefore);
+  assert.equal(db.all("SELECT COUNT(*) AS n FROM instant_attempts")[0]?.n, 1);
+  assert.equal(schemaVersion(db), 4);
   db.close();
 });

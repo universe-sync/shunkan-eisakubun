@@ -1,5 +1,9 @@
 export type QuestionSeconds = number;
 export const PASS_SCORE: 80;
+export const REQUIRED_PASSES_DEFAULT: 3;
+export const REQUIRED_PASSES_FIRST_SET: 5;
+export const FIRST_SET_LAST_NUMBER: 300;
+export function requiredPassesFor(questionId: string): number;
 export const QUESTION_SECONDS_MIN: 10;
 export const QUESTION_SECONDS_MAX: 30;
 export const QUESTION_SECONDS_DEFAULT: 10;

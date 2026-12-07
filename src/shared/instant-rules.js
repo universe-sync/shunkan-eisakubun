@@ -2,6 +2,18 @@
 // DOM にも Node の API にも触れない。サーバー（DO）は ../../shared/instant-rules.js を import する（ここが唯一の正）
 export const PASS_SCORE = 80; // 合計（意味80＋文法20）がこの点以上で合格
 
+// 問題ごとの「合格に要る連続回数」。ここが唯一の正（サーバーの記録・出題と画面の表示が読む）。
+// q001〜q300 は5回連続、q301 以降は3回連続
+export const REQUIRED_PASSES_DEFAULT = 3;
+export const REQUIRED_PASSES_FIRST_SET = 5;
+export const FIRST_SET_LAST_NUMBER = 300;
+export function requiredPassesFor(questionId) {
+  const m = /^q(\d+)$/.exec(String(questionId));
+  if (!m) return REQUIRED_PASSES_DEFAULT;
+  const n = Number(m[1]);
+  return n >= 1 && n <= FIRST_SET_LAST_NUMBER ? REQUIRED_PASSES_FIRST_SET : REQUIRED_PASSES_DEFAULT;
+}
+
 export const QUESTION_SECONDS_MIN = 10;
 export const QUESTION_SECONDS_MAX = 30;
 export const QUESTION_SECONDS_DEFAULT = 10;

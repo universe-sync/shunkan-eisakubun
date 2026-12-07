@@ -5,6 +5,7 @@ import { forbidNetwork } from "./helpers/no-network";
 import { instantQuestions } from "../src/server/instant/questions";
 import { createInstantStore, exportState, importState, noAnswerEvaluation } from "../src/server/instant/store";
 import { cryptoRandomInt } from "../src/server/random";
+import { requiredPassesFor } from "../src/shared/instant-rules.js";
 import { migratedDb } from "./helpers/sqlite";
 
 forbidNetwork();
@@ -18,13 +19,13 @@ function fixture(existing?: ReturnType<typeof migratedDb>) {
   return { db, clock, store: createInstantStore({ db, now: () => clock.t, newId: () => crypto.randomUUID(), randomInt: cryptoRandomInt, userKey: "" }) };
 }
 
-test("教材は分野ごと10問で計300問、IDに重複がない", () => {
-  assert.equal(instantQuestions.length, 300);
-  assert.equal(new Set(instantQuestions.map((q) => q.id)).size, 300);
-  assert.deepEqual([...new Set(instantQuestions.map((q) => q.category))].map((category) => instantQuestions.filter((q) => q.category === category).length), Array(30).fill(10));
+test("教材は分野ごと10問で計500問、IDに重複がない", () => {
+  assert.equal(instantQuestions.length, 500);
+  assert.equal(new Set(instantQuestions.map((q) => q.id)).size, 500);
+  assert.deepEqual([...new Set(instantQuestions.map((q) => q.category))].map((category) => instantQuestions.filter((q) => q.category === category).length), Array(50).fill(10));
   assert.ok(instantQuestions.every((q) => q.japanese && q.referenceAnswer && q.meaningRequirements));
-  assert.equal(new Set(instantQuestions.map((q) => q.japanese)).size, 300, "日本語の問題文に重複がない");
-  assert.equal(new Set(instantQuestions.map((q) => q.referenceAnswer)).size, 300, "模範文に重複がない");
+  assert.equal(new Set(instantQuestions.map((q) => q.japanese)).size, 500, "日本語の問題文に重複がない");
+  assert.equal(new Set(instantQuestions.map((q) => q.referenceAnswer)).size, 500, "模範文に重複がない");
 });
 
 test("開始時は未クリアから重複しない10問を選び、進行中は同じ問題へ戻る", async () => {
@@ -43,14 +44,14 @@ test("開始時は未クリアから重複しない10問を選び、進行中は
   assert.deepEqual(again.session.pendingQuestionIds, started.session.pendingQuestionIds);
 });
 
-test("3連続合格でクリア、不合格で連続記録が0に戻る", async () => {
+test("q001〜q300 は5連続合格でクリア、不合格で連続記録が0に戻る", async () => {
   const { db, store } = fixture();
   const questionIds = instantQuestions.slice(0, 10).map((q) => q.id);
-  const state = { schemaVersion: 1, generationId: "gen-1", sessions: [{ id: "s-1", generationId: "gen-1", questionIds, index: 0, startedAt: "2026-10-19T00:00:00.000Z", finishedAt: null }], attempts: [], progress: { q001: { consecutivePasses: 2, clearedAt: null }, q002: { consecutivePasses: 2, clearedAt: null } } };
+  const state = { schemaVersion: 1, generationId: "gen-1", sessions: [{ id: "s-1", generationId: "gen-1", questionIds, index: 0, startedAt: "2026-10-19T00:00:00.000Z", finishedAt: null }], attempts: [], progress: { q001: { consecutivePasses: 4, clearedAt: null }, q002: { consecutivePasses: 2, clearedAt: null } } };
   importState(db, state, NOW);
   const before = await store.checkAnswerable("s-1", "q001");
   const first = await store.record("s-1", "q001", before, evaluation(true));
-  assert.equal(first.attempt.consecutivePasses, 3);
+  assert.equal(first.attempt.consecutivePasses, 5);
   assert.equal(first.summary.cleared, 1);
   assert.equal(await store.record("s-1", "q001", before, evaluation(true)), null);
   const second = await store.record("s-1", "q002", await store.checkAnswerable("s-1", "q002"), evaluation(false));
@@ -63,7 +64,7 @@ test("3連続合格でクリア、不合格で連続記録が0に戻る", async 
 
 test("クリア済みを出題から外し、残り9問なら9問にする", async () => {
   const { db, store } = fixture();
-  const progress = Object.fromEntries(instantQuestions.slice(0, instantQuestions.length - 9).map((q) => [q.id, { consecutivePasses: 3, clearedAt: "2026-10-19T00:00:00.000Z" }]));
+  const progress = Object.fromEntries(instantQuestions.slice(0, instantQuestions.length - 9).map((q) => [q.id, { consecutivePasses: requiredPassesFor(q.id), clearedAt: "2026-10-19T00:00:00.000Z" }]));
   importState(db, { schemaVersion: 1, generationId: "gen-1", sessions: [], attempts: [], progress }, NOW);
   const started = await store.start();
   assert.equal(started.session.total, 9);
@@ -241,13 +242,13 @@ test("問題数 10・20・30・50 で、その数だけ重複なく出題の中�
 
 test("未クリアが少なければ残り全部、全部クリア済みなら session は null", async () => {
   const { db, store } = fixture();
-  const progress = Object.fromEntries(instantQuestions.slice(0, instantQuestions.length - 7).map((q) => [q.id, { consecutivePasses: 3, clearedAt: "2026-10-19T00:00:00.000Z" }]));
+  const progress = Object.fromEntries(instantQuestions.slice(0, instantQuestions.length - 7).map((q) => [q.id, { consecutivePasses: requiredPassesFor(q.id), clearedAt: "2026-10-19T00:00:00.000Z" }]));
   importState(db, { schemaVersion: 1, generationId: "gen-1", sessions: [], attempts: [], progress }, NOW);
   const started = await store.start(undefined, { questionCount: 20 });
   assert.equal(started.session.total, 7);
   assert.equal(started.resumed, false);
   const all = fixture();
-  const full = Object.fromEntries(instantQuestions.map((q) => [q.id, { consecutivePasses: 3, clearedAt: "2026-10-19T00:00:00.000Z" }]));
+  const full = Object.fromEntries(instantQuestions.map((q) => [q.id, { consecutivePasses: requiredPassesFor(q.id), clearedAt: "2026-10-19T00:00:00.000Z" }]));
   importState(all.db, { schemaVersion: 1, generationId: "gen-1", sessions: [], attempts: [], progress: full }, NOW);
   const none = await all.store.start(undefined, { questionCount: 20 });
   assert.equal(none.session, null);
@@ -470,15 +471,15 @@ test("alice が問題をクリアしても、bob と 1人用の進捗は 0 の�
   const make = (userKey: string) => createInstantStore({ db, now: () => NOW, newId: () => crypto.randomUUID(), randomInt: cryptoRandomInt, userKey });
   const alice = make("alice"), bob = make("bob"), solo = make("");
   const ids = instantQuestions.slice(0, 3).map((q) => q.id);
-  importState(db, { schemaVersion: 1, generationId: "gen-1", sessions: [{ id: "s-a", generationId: "gen-1", questionIds: ids, index: 0, startedAt: "2026-10-19T00:00:00.000Z", finishedAt: null }], attempts: [], progress: { q001: { consecutivePasses: 2, clearedAt: null } } }, NOW, "alice");
+  importState(db, { schemaVersion: 1, generationId: "gen-1", sessions: [{ id: "s-a", generationId: "gen-1", questionIds: ids, index: 0, startedAt: "2026-10-19T00:00:00.000Z", finishedAt: null }], attempts: [], progress: { q001: { consecutivePasses: 4, clearedAt: null } } }, NOW, "alice");
   const done = alice.record("s-a", "q001", alice.checkAnswerable("s-a", "q001"), evaluation(true));
-  assert.equal(done.attempt.consecutivePasses, 3);
+  assert.equal(done.attempt.consecutivePasses, 5);
   assert.equal(alice.status().cleared, 1);
   for (const other of [bob, solo]) {
     assert.equal(other.status().cleared, 0);
     assert.equal(other.history().progress.find((p) => p.question.id === "q001").consecutivePasses, 0);
   }
-  assert.equal(alice.history().progress.find((p) => p.question.id === "q001").consecutivePasses, 3);
+  assert.equal(alice.history().progress.find((p) => p.question.id === "q001").consecutivePasses, 5);
 });
 
 test("同じ世代 ID でも、bob は alice の出題を操作できない（世代 ID ではなく user_key で守る）", () => {
@@ -646,4 +647,46 @@ test("合計の列（score_total）は、いつもその人の SUM(score) と同
   importState(db, { schemaVersion: 1, generationId: "gen-9", sessions: [], attempts: [{ id: "x1", sessionId: "s", questionId: "q001", createdAt: "2026-10-20T00:00:00.000Z", ...evaluation(true), score: 61, consecutivePasses: 1 }, { id: "x2", sessionId: "s", questionId: "q002", createdAt: "2026-10-20T00:00:00.000Z", ...evaluation(false), score: 40, consecutivePasses: 0 }], progress: {} }, NOW, "alice");
   check();
   assert.equal(alice.status().averageScore, 50.5);
+});
+
+test("q001 は3回連続合格ではクリアにならず出題に残り、5回目でクリアして cleared_at が入る。途中の不合格で0に戻る", () => {
+  const { db, store } = fixture();
+  const sessions = Array.from({ length: 12 }, (_, i) => ({ id: `s-${i}`, generationId: "gen-1", questionIds: ["q001"], index: 0, startedAt: "2026-10-19T00:00:00.000Z", finishedAt: null }));
+  importState(db, { schemaVersion: 1, generationId: "gen-1", sessions, attempts: [], progress: {} }, NOW);
+  let n = 0;
+  const put = (passed: boolean) => { const id = `s-${n++}`; return store.record(id, "q001", store.checkAnswerable(id, "q001"), evaluation(passed)); };
+  for (let i = 1; i <= 3; i += 1) assert.equal(put(true).attempt.consecutivePasses, i);
+  assert.equal(store.status().cleared, 0, "3回連続ではクリアにならない");
+  assert.equal(exportState(db).progress.q001.clearedAt, null);
+  assert.equal(put(false).attempt.consecutivePasses, 0, "不合格で0に戻る");
+  for (let i = 1; i <= 4; i += 1) assert.equal(put(true).attempt.consecutivePasses, i);
+  assert.equal(exportState(db).progress.q001.clearedAt, null);
+  const fifth = put(true);
+  assert.equal(fifth.attempt.consecutivePasses, 5);
+  assert.equal(fifth.summary.cleared, 1);
+  assert.ok(exportState(db).progress.q001.clearedAt);
+  const sixth = put(true);
+  assert.equal(sixth.attempt.consecutivePasses, 5, "上限の5のまま");
+});
+
+test("q001 が未クリアの間は出題の候補に残り、クリアすると外れる（5回連続）", () => {
+  const { db, store } = fixture();
+  const all = instantQuestions.map((q) => q.id).filter((id) => id !== "q001");
+  const progress = Object.fromEntries(all.map((id) => [id, { consecutivePasses: requiredPassesFor(id), clearedAt: "2026-10-01T00:00:00.000Z" }]));
+  importState(db, { schemaVersion: 1, generationId: "gen-1", sessions: [], attempts: [], progress: { ...progress, q001: { consecutivePasses: 4, clearedAt: null } } }, NOW);
+  const started = store.start();
+  assert.deepEqual(started.session.pendingQuestionIds, ["q001"], "5回に届くまでは出題に残る");
+  store.record(started.session.id, "q001", store.checkAnswerable(started.session.id, "q001"), evaluation(true));
+  assert.equal(store.start().session, null, "5回目でクリアすると、全部クリア済みで出題が無い");
+});
+
+test("q301 は3回連続でクリアする（q301 以降は3回）", () => {
+  const { db, store } = fixture();
+  importState(db, { schemaVersion: 1, generationId: "gen-1", sessions: [{ id: "s-1", generationId: "gen-1", questionIds: ["q301"], index: 0, startedAt: "2026-10-19T00:00:00.000Z", finishedAt: null }], attempts: [], progress: { q301: { consecutivePasses: 2, clearedAt: null } } }, NOW);
+  const r = store.record("s-1", "q301", store.checkAnswerable("s-1", "q301"), evaluation(true));
+  assert.equal(r.attempt.consecutivePasses, 3);
+  assert.equal(r.summary.cleared, 1);
+  assert.ok(exportState(db).progress.q301.clearedAt);
+  importState(db, { schemaVersion: 1, generationId: "gen-1", sessions: [{ id: "s-2", generationId: "gen-1", questionIds: ["q301"], index: 0, startedAt: "2026-10-19T00:00:00.000Z", finishedAt: null }], attempts: [], progress: { q301: { consecutivePasses: 3, clearedAt: "2026-10-19T00:00:00.000Z" } } }, NOW);
+  assert.equal(store.record("s-2", "q301", store.checkAnswerable("s-2", "q301"), evaluation(true)).attempt.consecutivePasses, 3, "上限の3のまま");
 });

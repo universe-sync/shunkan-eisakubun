@@ -5,7 +5,7 @@ import { RequestError, apiFetch, request } from "./api.js";
 import { segmentPlan, type SegmentPlan } from "./lib/segment-plan.js";
 import { keyWarning, resetConfirm } from "./strings.js";
 import { FINISH_WAIT_HINT_MS, canSkip, correctionToShow, countResults, currentQuestion, initialRun, isMeaningOkBelowPass, isSettled, isTimeUp, mergeResults, nextKeyAction, pendingCount, remainingMs, remainingWholeSeconds, runReducer, type AudioSummary, type Outcome, type RecordedAttempt, type RunEvent, type RunQuestion, type RunState } from "./lib/instant-run.js";
-import { PASS_SCORE, QUESTION_COUNT_DEFAULT, QUESTION_COUNT_OPTIONS, QUESTION_SECONDS_DEFAULT, QUESTION_SECONDS_MAX, QUESTION_SECONDS_MIN, QUESTION_SECONDS_PRESETS, parseQuestionCount, parseQuestionSeconds, questionDurationMs, questionSecondsLabel, stepQuestionSeconds, SPEECH_SPEED_DEFAULT, parseSpeechSpeed, type QuestionSeconds, type SpeechSpeed } from "../shared/instant-rules.js";
+import { PASS_SCORE, QUESTION_COUNT_DEFAULT, QUESTION_COUNT_OPTIONS, QUESTION_SECONDS_DEFAULT, QUESTION_SECONDS_MAX, QUESTION_SECONDS_MIN, QUESTION_SECONDS_PRESETS, FIRST_SET_LAST_NUMBER, REQUIRED_PASSES_DEFAULT, REQUIRED_PASSES_FIRST_SET, requiredPassesFor, parseQuestionCount, parseQuestionSeconds, questionDurationMs, questionSecondsLabel, stepQuestionSeconds, SPEECH_SPEED_DEFAULT, parseSpeechSpeed, type QuestionSeconds, type SpeechSpeed } from "../shared/instant-rules.js";
 import { TRIAL_SESSION_SIZE } from "../shared/trial-rules.js";
 import { idleMessage, refreshApplies, sessionProgressed, shouldRefresh, type RefreshMarks } from "./lib/refresh-policy.js";
 import { createSpeechCache, speechKey } from "./lib/speech-cache.js";
@@ -695,7 +695,7 @@ export default function InstantPractice({ onActiveChange, onMode, onTrial }: { o
             <li>日本語を見て、英語で話してください。</li>
             {introLines.map((line) => <li key={line}>{line}</li>)}
             <li>意味が伝わり、合計{PASS_SCORE}点以上なら合格です（表現は模範文と違ってもかまいません）。</li>
-            <li>3回連続で合格すると、その問題は出題から外れます。</li>
+            <li>連続で合格すると、その問題は出題から外れます（q001〜q{String(FIRST_SET_LAST_NUMBER).padStart(3, "0")} は{REQUIRED_PASSES_FIRST_SET}回連続、q{String(FIRST_SET_LAST_NUMBER + 1).padStart(3, "0")} 以降は{REQUIRED_PASSES_DEFAULT}回連続）。</li>
           </ul>
           <h3>採点について</h3>
           <ul className="instant-notes">
@@ -751,7 +751,7 @@ export default function InstantPractice({ onActiveChange, onMode, onTrial }: { o
         const fix = item && row.status === "answered" ? correctionToShow(item, row.question.referenceAnswer) : null;
         return <li key={item?.id ?? row.question.id} className="instant-result"><h3>{row.question.japanese}</h3>
           {row.status === "answered" && item && <>
-            <p className={item.passed ? "pass" : "fail"}>{item.passed ? "合格" : "不合格"} · {item.score}点（意味 {item.meaningScore} / 80、文法 {item.grammarScore} / 20） · 連続 {item.consecutivePasses} / 3</p>
+            <p className={item.passed ? "pass" : "fail"}>{item.passed ? "合格" : "不合格"} · {item.score}点（意味 {item.meaningScore} / 80、文法 {item.grammarScore} / 20） · 連続 {item.consecutivePasses} / {requiredPassesFor(row.question.id)}</p>
             {isMeaningOkBelowPass(item) && <p className="instant-near-pass">意味は伝わっていますが、合計が{PASS_SCORE}点に届かなかったため不合格です。{fix ? "「あなたの文を直すと」と「文法・言い方」を見てください。" : "「文法・言い方」と模範文を見てください。"}</p>}
             <p>あなたの回答：<span lang="en">{item.transcript}</span></p>
             <p className="model-answer"><span className="model-answer-label">模範文</span><span lang="en">{row.question.referenceAnswer}</span> {playButton(row.question.id)}</p>
@@ -760,7 +760,7 @@ export default function InstantPractice({ onActiveChange, onMode, onTrial }: { o
             <p>文法・言い方：{item.grammarFeedbackJa || "大きな修正はありません。"}</p>
           </>}
           {row.status === "no_answer" && item && <>
-            <p className="fail">不合格 · 0点 · {item.reasonJa || "時間内に回答がありませんでした。"} 連続 {item.consecutivePasses} / 3</p>
+            <p className="fail">不合格 · 0点 · {item.reasonJa || "時間内に回答がありませんでした。"} 連続 {item.consecutivePasses} / {requiredPassesFor(row.question.id)}</p>
             <p>あなたの回答：（なし）</p>
             {row.audio && <p className="note">声として数えた長さ {row.audio.voicedSec}秒（合計0.3秒以上で回答として扱います）</p>}
             <p className="model-answer"><span className="model-answer-label">模範文</span><span lang="en">{row.question.referenceAnswer}</span> {playButton(row.question.id)}</p>
@@ -775,6 +775,6 @@ export default function InstantPractice({ onActiveChange, onMode, onTrial }: { o
       })}</ol>
     </section>}
 
-    {showHistory && history && <section className="instant-history" ref={historySection}><h2>問題ごとの回答履歴</h2><p className="note">全{history.summary.total}問の連続合格数と、これまでの回答を確認できます。</p><div className="instant-history-list">{history.progress.map(({ question: q, consecutivePasses, clearedAt, attempts }) => <details key={q.id}><summary>{q.id} · {q.japanese}　{clearedAt ? "クリア" : `連続 ${consecutivePasses} / 3`}　回答 {attempts.length}件</summary>{attempts.length ? <ol>{attempts.map((attempt) => { const fix = correctionToShow(attempt, attempt.referenceAnswer); return <li key={attempt.id}><time>{new Date(attempt.createdAt).toLocaleString("ja-JP")}</time> · {attempt.passed ? "合格" : "不合格"} · {attempt.score}点<br/>回答：{attempt.outcome === "no_answer" ? "（回答なし）" : <span lang="en">{attempt.transcript}</span>}<br/>模範文：<span lang="en">{attempt.referenceAnswer}</span>{attempt.outcome === "no_answer" ? null : <><br/>改善：{attempt.grammarFeedbackJa || "大きな修正はありません。"}{fix && <><br/>直すと：<span lang="en">{fix}</span></>}</>}</li>; })}</ol> : <p>まだ回答していません。</p>}</details>)}</div></section>}
+    {showHistory && history && <section className="instant-history" ref={historySection}><h2>問題ごとの回答履歴</h2><p className="note">全{history.summary.total}問の連続合格数と、これまでの回答を確認できます。</p><div className="instant-history-list">{history.progress.map(({ question: q, consecutivePasses, clearedAt, attempts }) => <details key={q.id}><summary>{q.id} · {q.japanese}　{clearedAt ? "クリア" : `連続 ${consecutivePasses} / ${requiredPassesFor(q.id)}`}　回答 {attempts.length}件</summary>{attempts.length ? <ol>{attempts.map((attempt) => { const fix = correctionToShow(attempt, attempt.referenceAnswer); return <li key={attempt.id}><time>{new Date(attempt.createdAt).toLocaleString("ja-JP")}</time> · {attempt.passed ? "合格" : "不合格"} · {attempt.score}点<br/>回答：{attempt.outcome === "no_answer" ? "（回答なし）" : <span lang="en">{attempt.transcript}</span>}<br/>模範文：<span lang="en">{attempt.referenceAnswer}</span>{attempt.outcome === "no_answer" ? null : <><br/>改善：{attempt.grammarFeedbackJa || "大きな修正はありません。"}{fix && <><br/>直すと：<span lang="en">{fix}</span></>}</>}</li>; })}</ol> : <p>まだ回答していません。</p>}</details>)}</div></section>}
   </>;
 }

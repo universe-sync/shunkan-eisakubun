@@ -9,7 +9,8 @@
 - `npm run deploy` は画面を作ってから本物の Cloudflare に上げる。流す前に、`wrangler.jsonc` の名前と登録済みの Secret を確かめる
 - `wrangler.jsonc` の `name`（`shunkan-eisakubun`）は Deploy ボタンの Worker の名前の初期値に使われる見込み（公式の説明に明記はない）。前の名前で置いた Worker を更新するときは、`name` を変えずに `--name <その Worker の名前>` を付けて出す（`name` を変えると別の Worker ができ、記録が空に見える）
 - `npm run dev:trial`（お試しモードの手元の確認。8821）・`npm run deploy:trial`（お試し用の Worker `speak25-trial` へ。`wrangler.trial.jsonc`）
-- **ロールバックで前の版に戻せない場合がある**：SQL のマイグレーション 003（人ごとの記録）が一度流れた Durable Object は、003 を知らない前の版のコードでは開けない（データベースの版がプログラムより新しい、として止まる）。003 が入る版を出した後は、戻すのではなく直して出し直す
+- **ロールバックで前の版に戻せない場合がある**：SQL のマイグレーション 003（人ごとの記録）が一度流れた Durable Object は、003 を知らない前の版のコードでは開けない（データベースの版がプログラムより新しい、として止まる）。003 が入る版を出した後は、戻すのではなく直して出し直す。004（q001〜q300 の連続合格を0に戻す）も同じで、004 が一度流れた DO は 004 を知らない前の版では開けない
+- 問題ごとの合格に要る連続回数（q001〜q300 は5回・q301 以降は3回）は `src/shared/instant-rules.js` の `requiredPassesFor` の1か所だけで決める。サーバーの記録・出題・画面の表示は必ずこれを通し、数字の 3 や 5 を直に書かない
 
 ## ポート
 - `wrangler dev` は 8820（inspector は 9820）。`wrangler.jsonc` の `dev` で決めている。お試し用（`wrangler.trial.jsonc`）は 8821（inspector は 9821）

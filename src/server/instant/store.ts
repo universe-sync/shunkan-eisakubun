@@ -1,4 +1,4 @@
-import { QUESTION_COUNT_DEFAULT, parseQuestionCount, parseQuestionSeconds, type QuestionSeconds } from "../../shared/instant-rules.js";
+import { QUESTION_COUNT_DEFAULT, requiredPassesFor, parseQuestionCount, parseQuestionSeconds, type QuestionSeconds } from "../../shared/instant-rules.js";
 import { RUBRIC_VERSION } from "../ai/claude";
 import { HttpError } from "../http";
 import type { Db, SqlRow, SqlValue } from "../store/db";
@@ -161,7 +161,7 @@ export function createInstantStore(d: InstantStoreDeps) {
   const summary = (meta = ensureMeta()): Summary => {
     const todayStats = today();
     const progress = progressMap();
-    const cleared = instantQuestions.filter((q) => (progress.get(q.id) ?? 0) >= 3).length;
+    const cleared = instantQuestions.filter((q) => (progress.get(q.id) ?? 0) >= requiredPassesFor(q.id)).length;
     return { generationId: meta.generationId, total: instantQuestions.length, cleared, remaining: instantQuestions.length - cleared, attempts: meta.attemptCount, todayAttempts: todayStats.count, todayAverage: averageScore(todayStats.sum, todayStats.count), averageScore: averageScore(meta.scoreTotal, meta.attemptCount), activeSession: publicSession(activeRow()) };
   };
   const shuffle = <T,>(values: T[]): T[] => {
@@ -202,7 +202,7 @@ export function createInstantStore(d: InstantStoreDeps) {
         return { ...summary(meta), session: publicSession(sessionById(str(active.id))), resumed: true };
       }
       const progress = progressMap();
-      const pool = instantQuestions.filter((q) => (progress.get(q.id) ?? 0) < 3).map((q) => q.id);
+      const pool = instantQuestions.filter((q) => (progress.get(q.id) ?? 0) < requiredPassesFor(q.id)).map((q) => q.id);
       if (!pool.length) return { ...summary(meta), session: null as PublicSession | null, resumed: false };
       // 未クリアが選んだ数より少なければ、残りを全部出す（slice が自然にそうなる）
       const id = d.newId();
@@ -224,10 +224,11 @@ export function createInstantStore(d: InstantStoreDeps) {
         if (!session || str(session.generation_id) !== meta.generationId || meta.generationId !== expected.generationId || !questionIdsOf(session).includes(questionId)) return null;
         if (db.all("SELECT 1 FROM instant_attempts WHERE session_id = ? AND question_id = ? AND user_key = ?", sessionId, questionId, userKey).length) return null;
         const prior = progressMap().get(questionId) ?? 0;
-        const streak = evaluation.passed ? Math.min(3, prior + 1) : 0;
+        const required = requiredPassesFor(questionId);
+        const streak = evaluation.passed ? Math.min(required, prior + 1) : 0;
         const nowMs = d.now();
         const at = isoMillis(nowMs);
-        db.run("INSERT INTO instant_progress (user_key, question_id, consecutive_passes, cleared_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_key, question_id) DO UPDATE SET consecutive_passes = excluded.consecutive_passes, cleared_at = excluded.cleared_at", userKey, questionId, streak, streak === 3 ? at : null);
+        db.run("INSERT INTO instant_progress (user_key, question_id, consecutive_passes, cleared_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_key, question_id) DO UPDATE SET consecutive_passes = excluded.consecutive_passes, cleared_at = excluded.cleared_at", userKey, questionId, streak, streak >= required ? at : null);
         const attempt: AttemptJson = { id: d.newId(), sessionId, questionId, createdAt: at, ...evaluation, consecutivePasses: streak };
         insertAttempt(db, attempt, userKey);
         db.run("UPDATE instant_meta SET attempt_count = attempt_count + 1, score_total = score_total + ? WHERE user_key = ?", attempt.score, userKey);
